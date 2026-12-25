@@ -1,0 +1,10 @@
+# Native RDP server configuration for Hyprland (hypr-rdp)
+# Uses Linux PAM authentication (/etc/pam.d/hypr-rdp) and a dynamic virtual display
+# sized to the connecting RDP client window.
+
+bind = "0.0.0.0:3389"
+auth_mode = "pam"
+pam_service = "hypr-rdp"
+fps = 60
+on_session_start = "/home/cdunford/.local/bin/hypr-rdp-session start"
+on_session_end = "/home/cdunford/.local/bin/hypr-rdp-session end"

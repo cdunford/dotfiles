@@ -1,0 +1,16 @@
+#!/usr/bin/env sh
+# Lock the session once per boot (after greetd initial_session autologin)
+# as soon as Noctalia's IPC socket is ready.
+
+set -eu
+
+stamp="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/noctalia-boot-locked"
+[ -e "$stamp" ] && exit 0
+
+for _ in $(seq 1 50); do
+    if noctalia msg session lock >/dev/null 2>&1; then
+        : > "$stamp"
+        exit 0
+    fi
+    sleep 0.2
+done

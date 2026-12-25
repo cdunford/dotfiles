@@ -1,0 +1,14 @@
+[Unit]
+Description=Native RDP server for Hyprland
+Documentation=file:///usr/share/doc/hypr-rdp/README.md
+PartOf=graphical-session.target
+After=wayland-session-waitenv.service wayland-wm@hyprland.desktop.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/hypr-rdp
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=wayland-session@hyprland.desktop.target

@@ -1,0 +1,91 @@
+#!/usr/bin/env sh
+# Hyprland monitor/workspace handoff hooks for hypr-rdp.
+# - start: disables the physical monitor so all workspaces move to hypr-rdp
+# - end:   locks the session, re-enables the physical monitor, and returns workspaces to it
+
+set -eu
+
+PRIMARY="DP-2"
+PRIMARY_MODE="5120x1440@240"
+PRIMARY_POS="0x0"
+PRIMARY_SCALE="1"
+RDP="hypr-rdp"
+RDP_IDLE_WS="name:rdp"
+
+# Return the hyprctl workspace selector for the active workspace on a monitor
+active_ws_for() {
+    mon="$1"
+    hyprctl -j monitors | jq -r --arg m "$mon" '
+        (.[] | select(.name == $m) | .activeWorkspace) as $w
+        | if $w == null then ""
+          elif ($w.id >= 1 and $w.id <= 10) then ($w.id | tostring)
+          elif ($w.id < 0 and $w.name != "" and $w.name != "rdp") then ("name:" + $w.name)
+          else ""
+          end
+    '
+}
+
+has_monitor() {
+    hyprctl -j monitors | jq -e --arg m "$1" '.[] | select(.name == $m)' >/dev/null 2>&1
+}
+
+case "${1:-}" in
+    start)
+        # Never disable the physical monitor if hypr-rdp is not present
+        has_monitor "$RDP" || exit 0
+        has_monitor "$PRIMARY" || exit 0
+
+        ws="$(active_ws_for "$PRIMARY")"
+        [ -n "$ws" ] || ws="1"
+
+        hyprctl eval "hl.monitor({ output = \"$PRIMARY\", disabled = true })" >/dev/null
+        hyprctl eval "hl.dispatch(hl.dsp.focus({ monitor = \"$RDP\" }))" >/dev/null
+        hyprctl eval "hl.dispatch(hl.dsp.focus({ workspace = \"$ws\" }))" >/dev/null
+        ;;
+
+    end)
+        # Only touch PRIMARY if it is currently disabled (avoid flicker on idle restarts)
+        if ! has_monitor "$PRIMARY"; then
+            # Lock before re-enabling PRIMARY so the unlocked desktop never flashes on it
+            noctalia msg session lock >/dev/null 2>&1 || true
+
+            ws=""
+            if has_monitor "$RDP"; then
+                ws="$(active_ws_for "$RDP")"
+            fi
+
+            hyprctl eval "hl.monitor({ output = \"$PRIMARY\", mode = \"$PRIMARY_MODE\", position = \"$PRIMARY_POS\", scale = $PRIMARY_SCALE, disabled = false })" >/dev/null
+
+            # Wait up to 3s for PRIMARY to come back online
+            for _ in $(seq 1 30); do
+                has_monitor "$PRIMARY" && break
+                sleep 0.1
+            done
+            has_monitor "$PRIMARY" || exit 0
+
+            # Put hypr-rdp back on its idle workspace and return all other workspaces to PRIMARY
+            if has_monitor "$RDP"; then
+                hyprctl eval "local m = hl.get_monitor(\"$RDP\"); if m then m:set_workspace(\"$RDP_IDLE_WS\") end" >/dev/null
+                for w in $(hyprctl -j workspaces | jq -r --arg m "$RDP" '
+                    .[] | select(.monitor == $m and .type != "special" and .name != "rdp") | .address
+                '); do
+                    hyprctl eval "hl.dispatch(hl.dsp.workspace.move({ workspace = \"$w\", monitor = \"$PRIMARY\" }))" >/dev/null
+                done
+            fi
+
+            hyprctl eval "hl.dispatch(hl.dsp.focus({ monitor = \"$PRIMARY\" }))" >/dev/null
+            if [ -n "$ws" ]; then
+                hyprctl eval "hl.dispatch(hl.dsp.focus({ workspace = \"$ws\" }))" >/dev/null
+            fi
+
+            if command -v xrandr >/dev/null 2>&1; then
+                DISPLAY="${DISPLAY:-:0}" xrandr --output "$PRIMARY" --primary >/dev/null 2>&1 || true
+            fi
+        fi
+        ;;
+
+    *)
+        printf 'Usage: %s {start|end}\n' "$0" >&2
+        exit 2
+        ;;
+esac
